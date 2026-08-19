@@ -1,0 +1,108 @@
+name: Update ClamAV Database
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Every 6 hours
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav
+
+      - name: Install cvdupdate
+        run: |
+          python3 -m pip install --user --break-system-packages cvdupdate
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Configure cvdupdate
+        run: |
+          cvd config set --dbdir "$RUNNER_TEMP/clamav-db"
+          mkdir -p "$RUNNER_TEMP/clamav-db"
+
+      - name: Update ClamAV databases
+        run: |
+          cvd update -V
+
+      - name: Verify databases exist
+        run: |
+          set -e
+
+          test -s "$RUNNER_TEMP/clamav-db/main.cvd"
+          test -s "$RUNNER_TEMP/clamav-db/daily.cvd"
+          test -s "$RUNNER_TEMP/clamav-db/bytecode.cvd"
+
+          echo "ClamAV databases:"
+          ls -lh "$RUNNER_TEMP/clamav-db"
+
+      - name: Verify CVD signatures
+        run: |
+          set -e
+
+          for db in \
+            "$RUNNER_TEMP/clamav-db/main.cvd" \
+            "$RUNNER_TEMP/clamav-db/daily.cvd" \
+            "$RUNNER_TEMP/clamav-db/bytecode.cvd"
+          do
+            echo "========================================"
+            echo "Checking: $db"
+            sigtool --info "$db"
+          done
+
+      - name: Create checksums
+        run: |
+          cd "$RUNNER_TEMP/clamav-db"
+          sha256sum main.cvd daily.cvd bytecode.cvd > SHA256SUMS
+
+          cat SHA256SUMS
+
+      - name: Get database version
+        id: version
+        run: |
+          VERSION=$(sigtool --info "$RUNNER_TEMP/clamav-db/daily.cvd" \
+            | awk -F': ' '/^Version:/ {print $2; exit}')
+
+          if [ -z "$VERSION" ]; then
+            echo "Unable to determine database version"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ClamAV database version: $VERSION"
+
+      - name: Delete previous latest release
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Create latest release
+        run: |
+          gh release create latest \
+            "$RUNNER_TEMP/clamav-db/main.cvd" \
+            "$RUNNER_TEMP/clamav-db/daily.cvd" \
+            "$RUNNER_TEMP/clamav-db/bytecode.cvd" \
+            "$RUNNER_TEMP/clamav-db/SHA256SUMS" \
+            --title "ClamAV Database ${{ steps.version.outputs.version }}" \
+            --notes "Automated mirror of the official ClamAV signature databases.
+
+Database version: ${{ steps.version.outputs.version }}
+
+Files:
+- main.cvd
+- daily.cvd
+- bytecode.cvd
+- SHA256SUMS
+
+The CVD files are obtained using cvdupdate and are not modified."
+        env:
+          GH_TOKEN: ${{ github.token }}
