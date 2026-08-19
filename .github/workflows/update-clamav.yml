@@ -3,7 +3,6 @@ name: Update ClamAV Database
 on:
   workflow_dispatch:
   schedule:
-    # Every 6 hours
     - cron: "17 */6 * * *"
 
 permissions:
@@ -33,28 +32,19 @@ jobs:
         run: |
           cvd update -V
 
-      - name: Verify databases exist
+      - name: Verify databases
         run: |
           set -e
-
           test -s "$RUNNER_TEMP/clamav-db/main.cvd"
           test -s "$RUNNER_TEMP/clamav-db/daily.cvd"
           test -s "$RUNNER_TEMP/clamav-db/bytecode.cvd"
-
-          echo "ClamAV databases:"
           ls -lh "$RUNNER_TEMP/clamav-db"
 
-      - name: Verify CVD signatures
+      - name: Verify signatures
         run: |
           set -e
-
-          for db in \
-            "$RUNNER_TEMP/clamav-db/main.cvd" \
-            "$RUNNER_TEMP/clamav-db/daily.cvd" \
-            "$RUNNER_TEMP/clamav-db/bytecode.cvd"
-          do
-            echo "========================================"
-            echo "Checking: $db"
+          for db in "$RUNNER_TEMP/clamav-db/"*.cvd; do
+            echo "===== $db ====="
             sigtool --info "$db"
           done
 
@@ -62,7 +52,6 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/clamav-db"
           sha256sum main.cvd daily.cvd bytecode.cvd > SHA256SUMS
-
           cat SHA256SUMS
 
       - name: Get database version
@@ -71,13 +60,9 @@ jobs:
           VERSION=$(sigtool --info "$RUNNER_TEMP/clamav-db/daily.cvd" \
             | awk -F': ' '/^Version:/ {print $2; exit}')
 
-          if [ -z "$VERSION" ]; then
-            echo "Unable to determine database version"
-            exit 1
-          fi
+          test -n "$VERSION"
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "ClamAV database version: $VERSION"
 
       - name: Delete previous latest release
         run: |
@@ -93,16 +78,6 @@ jobs:
             "$RUNNER_TEMP/clamav-db/bytecode.cvd" \
             "$RUNNER_TEMP/clamav-db/SHA256SUMS" \
             --title "ClamAV Database ${{ steps.version.outputs.version }}" \
-            --notes "Automated mirror of the official ClamAV signature databases.
-
-Database version: ${{ steps.version.outputs.version }}
-
-Files:
-- main.cvd
-- daily.cvd
-- bytecode.cvd
-- SHA256SUMS
-
-The CVD files are obtained using cvdupdate and are not modified."
+            --notes "Automated ClamAV database mirror."
         env:
           GH_TOKEN: ${{ github.token }}
