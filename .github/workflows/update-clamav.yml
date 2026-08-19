@@ -12,7 +12,17 @@ jobs:
   update:
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: write
+
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav clamav-freshclam
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -66,18 +76,21 @@ jobs:
 
       - name: Delete previous latest release
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-        env:
-          GH_TOKEN: ${{ github.token }}
+          gh release delete latest \
+            --repo "${{ github.repository }}" \
+            --yes \
+            --cleanup-tag || true
 
       - name: Create latest release
         run: |
           gh release create latest \
+            --repo "${{ github.repository }}" \
             "$RUNNER_TEMP/clamav-db/main.cvd" \
             "$RUNNER_TEMP/clamav-db/daily.cvd" \
             "$RUNNER_TEMP/clamav-db/bytecode.cvd" \
             "$RUNNER_TEMP/clamav-db/SHA256SUMS" \
             --title "ClamAV Database ${{ steps.version.outputs.version }}" \
             --notes "Automated ClamAV database mirror."
+
         env:
           GH_TOKEN: ${{ github.token }}
